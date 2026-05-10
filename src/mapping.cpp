@@ -150,7 +150,11 @@ bool getAlignedData(Frame& cur_frame)
     return true;
 }
 
-void mapping(const YAML::Node& node, const std::string& result_path, const std::string& lpips_path)
+void mapping(const YAML::Node& node,
+             const std::string& result_path,
+             const std::string& lpips_path,
+             const ros::Publisher& render_image_pub,
+             const ros::Publisher& render_depth_pub)
 {
     torch::jit::setGraphExecutorOptimize(false);
 
@@ -208,6 +212,7 @@ void mapping(const YAML::Node& node, const std::string& result_path, const std::
         torch::cuda::synchronize();
         t_end = std::chrono::steady_clock::now();
         total_mapping_time += std::chrono::duration_cast<std::chrono::duration<double>>(t_end - t_start).count();
+        publishRenderedView(dataset->train_cameras_.back(), gaussians, render_image_pub, render_depth_pub);
         std::cout << std::fixed << std::setprecision(2) 
                   << "\033[1;36m Update " << updated_num / 10000 
                   << "w GS per Iter \033[0m" << std::endl;
@@ -249,8 +254,14 @@ int main(int argc, char** argv)
     nh.param<std::string>("result_path", result_path, "");
     std::string lpips_path;
     nh.param<std::string>("lpips_path", lpips_path, "");
+    std::string render_image_topic;
+    nh.param<std::string>("render_image_topic", render_image_topic, "/gaussian_lic/render/image");
+    std::string render_depth_topic;
+    nh.param<std::string>("render_depth_topic", render_depth_topic, "/gaussian_lic/render/depth");
+    ros::Publisher render_image_pub = nh.advertise<sensor_msgs::Image>(render_image_topic, 10, true);
+    ros::Publisher render_depth_pub = nh.advertise<sensor_msgs::Image>(render_depth_topic, 10, true);
 
-    std::thread mapping_process(mapping, config_node, result_path, lpips_path);
+    std::thread mapping_process(mapping, config_node, result_path, lpips_path, render_image_pub, render_depth_pub);
     std::thread monitor_thread([](){
         while (!exit_flag) 
         {

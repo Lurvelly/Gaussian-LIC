@@ -35,8 +35,64 @@
 #include <limits>
 #include <torch/script.h>
 #include <memory>
+#include <sensor_msgs/image_encodings.h>
+#include <std_msgs/Header.h>
 
 namespace fs = std::filesystem;
+
+namespace
+{
+void publishCvImage(const ros::Publisher& publisher,
+                    const cv::Mat& image,
+                    const std::string& encoding,
+                    const std::string& frame_id)
+{
+    if (!publisher) return;
+
+    std_msgs::Header header;
+    header.stamp = ros::Time::now();
+    header.frame_id = frame_id;
+
+    cv_bridge::CvImage cv_image(header, encoding, image);
+    publisher.publish(cv_image.toImageMsg());
+}
+
+cv::Mat renderedImageToBgrMat(const torch::Tensor& rendered_image)
+{
+    int H = rendered_image.size(1);
+    int W = rendered_image.size(2);
+
+    torch::Tensor image_cpu = rendered_image.clamp(0, 1).to(torch::kCPU).permute({1, 2, 0}).contiguous();
+    image_cpu = image_cpu.mul(255).clamp(0, 255).to(torch::kU8);
+    cv::Mat image_rgb(H, W, CV_8UC3, image_cpu.data_ptr<uint8_t>());
+    cv::Mat image_bgr;
+    cv::cvtColor(image_rgb, image_bgr, cv::COLOR_RGB2BGR);
+    return image_bgr;
+}
+
+cv::Mat renderedDepthToColorMat(const torch::Tensor& rendered_depth)
+{
+    int H = rendered_depth.size(0);
+    int W = rendered_depth.size(1);
+
+    torch::Tensor depth_cpu = rendered_depth.to(torch::kCPU);
+    cv::Mat depth_float(H, W, CV_32FC1, depth_cpu.data_ptr<float>());
+    cv::Mat valid_mask = depth_float > 0;
+    cv::Mat depth_u8 = cv::Mat::zeros(H, W, CV_8UC1);
+
+    double min_depth = 0.0;
+    double max_depth = 0.0;
+    cv::minMaxLoc(depth_float, &min_depth, &max_depth, nullptr, nullptr, valid_mask);
+    if (max_depth > min_depth)
+    {
+        depth_float.convertTo(depth_u8, CV_8UC1, 255.0 / (max_depth - min_depth), -255.0 * min_depth / (max_depth - min_depth));
+    }
+
+    cv::Mat depth_color;
+    cv::applyColorMap(depth_u8, depth_color, cv::COLORMAP_JET);
+    return depth_color;
+}
+}
 
 struct PixelPosition 
 {
@@ -872,6 +928,35 @@ double optimize(const std::shared_ptr<Dataset>& dataset, std::shared_ptr<Gaussia
     }
 
     return updated_num / opt_list.size();
+}
+
+void publishRenderedView(const std::shared_ptr<Camera>& viewpoint_camera,
+                         std::shared_ptr<GaussianModel>& pc,
+                         const ros::Publisher& render_image_pub,
+                         const ros::Publisher& render_depth_pub)
+{
+    if (!render_image_pub && !render_depth_pub) return;
+
+    torch::NoGradGuard no_grad;
+    torch::Tensor bg;
+    if (pc->white_background_) bg = torch::ones({3}, torch::kFloat32).cuda();
+    else bg = torch::zeros({3}, torch::kFloat32).cuda();
+
+    auto render_pkg = render(viewpoint_camera, pc, bg, pc->apply_exposure_);
+    auto rendered_image = std::get<0>(render_pkg);
+    auto rendered_depth = std::get<1>(render_pkg);
+
+    if (render_image_pub)
+    {
+        cv::Mat rendered_bgr = renderedImageToBgrMat(rendered_image);
+        publishCvImage(render_image_pub, rendered_bgr, sensor_msgs::image_encodings::BGR8, "gaussian_lic_render");
+    }
+
+    if (render_depth_pub)
+    {
+        cv::Mat rendered_depth_color = renderedDepthToColorMat(rendered_depth);
+        publishCvImage(render_depth_pub, rendered_depth_color, sensor_msgs::image_encodings::BGR8, "gaussian_lic_render");
+    }
 }
 
 void evaluateVisualQuality(const std::shared_ptr<Dataset>& dataset, 

@@ -6,6 +6,8 @@
     <param name="config_path"     type="string" value="$(find gaussian_lic)/$(arg config_path)" />
     <param name="result_path"     type="string" value="$(find gaussian_lic)/result" />
     <param name="lpips_path"     type="string" value="$(find gaussian_lic)/src/lpips" />
+    <param name="render_image_topic" type="string" value="/gaussian_lic/render/image" />
+    <param name="render_depth_topic" type="string" value="/gaussian_lic/render/depth" />
   </node>
 
 </launch>

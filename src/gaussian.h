@@ -200,6 +200,10 @@ public:
 
 void extend(const std::shared_ptr<Dataset>& dataset, std::shared_ptr<GaussianModel>& pc);
 double optimize(const std::shared_ptr<Dataset>& dataset, std::shared_ptr<GaussianModel>& pc);
+void publishRenderedView(const std::shared_ptr<Camera>& viewpoint_camera,
+                         std::shared_ptr<GaussianModel>& pc,
+                         const ros::Publisher& render_image_pub,
+                         const ros::Publisher& render_depth_pub);
 void evaluateVisualQuality(const std::shared_ptr<Dataset>& dataset, 
                            std::shared_ptr<GaussianModel>& pc,
                            const std::string& result_path,
